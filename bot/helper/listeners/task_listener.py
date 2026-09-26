@@ -412,7 +412,7 @@ class TaskListener(TaskConfig):
                             worker_path = parts[1]
                         else:
                             worker_path = ""
-                        share_url = f"{INDEX_URL}{worker_path}"
+                        share_url = f"{INDEX_URL}{rutils.quote(worker_path)}"
                         buttons.url_button("⚡ Index Link", share_url)
                 if not rclone_path and dir_id:
                     INDEX_URL = ""
