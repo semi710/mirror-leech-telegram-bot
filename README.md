@@ -1,10 +1,75 @@
-This Telegram Bot, based on [python-aria-mirror-bot](https://github.com/lzzy12/python-aria-mirror-bot), has undergone
-substantial modifications and is designed for efficiently mirroring or leeching files from the Internet to various
-destinations, including Google Drive, Telegram, or any rclone-supported cloud. It is built using asynchronous
-programming in Python.
+# mirror-leech-telegram-bot
 
+Fork of [anasty17/mirror-leech-telegram-bot](https://github.com/anasty17/mirror-leech-telegram-bot) with NixOS
+support. This Telegram Bot, based on [python-aria-mirror-bot](https://github.com/lzzy12/python-aria-mirror-bot), is
+designed for efficiently mirroring or leeching files from the Internet to various destinations, including Google
+Drive, Telegram, or any rclone-supported cloud. It is built using asynchronous programming in Python.
+
+- **Upstream:** https://github.com/anasty17/mirror-leech-telegram-bot
 - **TELEGRAM CHANNEL:** https://t.me/mltb_official_channel
 - **TELEGRAM GROUP:** https://t.me/mltb_official_support
+
+## Deploy with NixOS
+
+The bot is packaged as a flake: Python dependencies are built from `uv.lock` via
+[uv2nix](https://github.com/pyproject-nix/uv2nix), the bot source ships inside the package, and a NixOS module runs
+it as a systemd service.
+
+```nix
+# in your flake
+inputs.mltb.url = "github:semi710/mirror-leech-telegram-bot";
+```
+
+```nix
+# in a host config
+imports = [ inputs.mltb.nixosModules.mltb ];
+
+services.mltb = {
+  enable = true;
+  configFile = "/run/secrets/mltb/config.py";        # a config.py, installed to dataDir on each start
+  rcloneConfigFile = "/run/secrets/mltb/rclone.conf"; # optional rclone.conf, same treatment
+};
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `enable` | - | Enable the service |
+| `package` | flake package | The mltb derivation |
+| `dataDir` | `/var/lib/mltb` | Mutable state: config, downloads, daemon profiles |
+| `user` / `group` | `root` | Service user - root matches the docker deployment; the daemon startup chain hardcodes `/root/.netrc` |
+| `configFile` | - | Path to a `config.py` |
+| `rcloneConfigFile` | `null` | Path to an `rclone.conf` |
+| `environment` | `{}` | Extra environment variables |
+
+Notes:
+
+- Enabling pulls in sabnzbd, which requires allowing the unfree `unrar` package on the host.
+- `/app` is a tmpfiles symlink to `dataDir` (the bot hardcodes `DOWNLOAD_DIR = /app/downloads/`).
+- `config.py` and `rclone.conf` are reinstalled from their source paths on every service start; runtime edits made
+  via bot commands persist in the database and are overwritten on restart.
+- The aria2/qbittorrent/sabnzbd daemons are started by the bot via `aria-nox-nzb.sh` and stay in the service cgroup,
+  so systemd reaps them on stop.
+
+## Development
+
+```bash
+nix develop          # devshell: python312, uv, ruff, just + bot runtime deps
+just test            # pytest
+just lock            # re-lock python deps after editing pyproject.toml
+just build           # nix build .#mltb
+```
+
+The Python env is defined by `pyproject.toml` + `uv.lock` (virtual project - only dependencies are locked, the bot
+source runs from the package's `share/mltb`).
+
+## Sync with upstream
+
+```bash
+git fetch anasty17
+git merge anasty17/master
+```
+
+Fork changes to watch during merges: `nix/`, `flake.nix`, `pyproject.toml`, `uv.lock`, `justfile`.
 
 <details>
   <summary><h1>Features</h1></summary>
