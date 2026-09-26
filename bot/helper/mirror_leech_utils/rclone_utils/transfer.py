@@ -357,6 +357,90 @@ class RcloneTransferHelper:
         )
         return
 
+    async def stream(self, url, headers):
+        self._is_download = True
+        rc_path = self._listener.up_dest
+        if rc_path.startswith("mrcc:"):
+            rc_path = rc_path.split("mrcc:", 1)[1]
+            oconfig_path = f"rclone/{self._listener.user_id}.conf"
+        else:
+            oconfig_path = "rclone.conf"
+
+        oremote, rc_path = rc_path.split(":", 1)
+        destination = (
+            f"{oremote}:{rc_path}/{self._listener.name}"
+            if rc_path
+            else f"{oremote}:{self._listener.name}"
+        )
+
+        cmd = [
+            "rclone",
+            "copyurl",
+            url,
+            destination,
+            "--config",
+            oconfig_path,
+            "-P",
+        ]
+        for header in headers or []:
+            cmd.extend(("--header", header))
+        if rcflags := self._listener.rc_flags:
+            for flag in rcflags.split("|"):
+                if ":" in flag:
+                    key, value = map(str.strip, flag.split(":", 1))
+                    cmd.extend((key, value))
+                elif len(flag) > 0:
+                    cmd.append(flag.strip())
+
+        self._proc = await create_subprocess_exec(*cmd, stdout=PIPE, stderr=PIPE)
+        await self._progress()
+        _, stderr = await self._proc.communicate()
+        return_code = self._proc.returncode
+
+        if self._listener.is_cancelled or return_code == -9:
+            return
+        if return_code != 0:
+            error = stderr.decode().strip()
+            LOGGER.error(error)
+            await self._listener.on_download_error(error[:4000] or "Stream failed!")
+            return
+
+        res, err, code = await cmd_exec(
+            [
+                "rclone",
+                "lsjson",
+                "--stat",
+                "--no-modtime",
+                "--config",
+                oconfig_path,
+                destination,
+            ]
+        )
+        mime_type = "File"
+        if code == 0:
+            rstat = loads(res)
+            self._listener.size = rstat.get("Size", 0)
+            mime_type = rstat.get("MimeType") or mime_type
+
+        LOGGER.info(f"Stream Done. Path: {destination}")
+        remote_opts = await self._get_remote_options(oconfig_path, oremote)
+        if remote_opts["type"] == "drive":
+            link = await self._get_gdrive_link(oconfig_path, destination, "File")
+        else:
+            res, err, code = await cmd_exec(
+                [
+                    "rclone",
+                    "link",
+                    "--config",
+                    oconfig_path,
+                    destination,
+                ]
+            )
+            link = res if code == 0 else ""
+        await self._listener.on_upload_complete(
+            link, 1, 0, mime_type, destination
+        )
+
     async def clone(self, config_path, src_remote, src_path, mime_type, method):
         destination = self._listener.up_dest
         dst_remote, dst_path = destination.split(":", 1)

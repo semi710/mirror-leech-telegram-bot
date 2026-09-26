@@ -49,6 +49,9 @@ from ..helper.mirror_leech_utils.download_utils.nzb_downloader import add_nzb
 from ..helper.mirror_leech_utils.download_utils.rclone_download import (
     add_rclone_download,
 )
+from ..helper.mirror_leech_utils.download_utils.stream_download import (
+    add_stream_download,
+)
 from ..helper.mirror_leech_utils.download_utils.telegram_download import (
     TelegramDownloadHelper,
 )
@@ -509,6 +512,8 @@ class Mirror(TaskListener):
                 headers.extend(
                     [f"authorization: Basic {b64encode(auth.encode()).decode('ascii')}"]
                 )
+            if await add_stream_download(self, headers):
+                return
             await add_aria2_download(self, path, headers, ratio, seed_time)
 
 
