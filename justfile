@@ -1,5 +1,24 @@
 set shell := ["bash", "-cu"]
 
+@default:
+    just --list
+
+# --- nix ---
+
+# Build the nix package
+@build:
+    nix build .#mltb
+
+# Check flake + module evaluate
+@check:
+    nix flake check
+
+# Re-lock python dependencies after editing pyproject.toml
+@lock:
+    uv lock
+
+# --- docker (legacy deployment) ---
+
 deploy:
     docker compose up -d --build
 

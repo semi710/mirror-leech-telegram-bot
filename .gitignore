@@ -15,3 +15,8 @@ cookies.txt
 downloads/*
 *.session
 __pycache__/
+
+# nix
+.direnv/
+result
+result-*

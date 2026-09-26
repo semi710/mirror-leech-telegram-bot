@@ -1,0 +1,45 @@
+[project]
+name = "mltb"
+version = "0.1.0"
+description = "Mirror/Leech Telegram bot - source packaged via Nix, deps via uv.lock"
+requires-python = ">=3.12"
+dependencies = [
+  "aiofiles",
+  "aioaria2",
+  "aioqbt",
+  "aioshutil",
+  "anytree",
+  "apscheduler",
+  "cloudscraper",
+  "dnspython",
+  "fastapi",
+  "feedparser",
+  "gallery-dl",
+  "google-api-python-client",
+  "google-auth-httplib2",
+  "google-auth-oauthlib",
+  "gunicorn",
+  "httpx",
+  "jinja2",
+  "kurigram",
+  "lxml",
+  "natsort",
+  "par2cmdline-turbo",
+  "pillow",
+  "psutil",
+  "pymongo",
+  "python-magic",
+  "requests",
+  "telegraph",
+  "tenacity",
+  "tgcrypto",
+  "urllib3",
+  "uvicorn",
+  "uvloop",
+  "xattr",
+  "yt-dlp[default]",
+]
+
+[tool.uv]
+# The bot source is shipped via PYTHONPATH from the Nix store, not built as a wheel.
+package = false
