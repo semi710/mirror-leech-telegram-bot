@@ -103,6 +103,13 @@
             --set PYTHONPATH "$out/share/mltb" \
             --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ pkgs.file ]} \
             --add-flags "-m bot"
+
+          # catches missing deps at build time instead of at deploy:
+          # imports the full bot module tree (the same chain __main__ loads),
+          # with the same LD_LIBRARY_PATH the mltb wrapper sets
+          export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.file ]}
+          export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+          PYTHONPATH=$out/share/mltb ${venv}/bin/python -c "import bot.modules"
         '';
 
         meta.mainProgram = "mltb";
