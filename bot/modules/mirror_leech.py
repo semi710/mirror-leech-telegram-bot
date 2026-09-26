@@ -1,9 +1,7 @@
 from aiofiles import open as aiopen
 from aiofiles.os import path as aiopath
-from aiofiles import open as aiopen
 from os import path as ospath
 from base64 import b64encode
-from os.path import basename as ospath_basename
 from re import match as re_match
 
 from .. import LOGGER, bot_loop, task_dict_lock, DOWNLOAD_DIR
@@ -21,6 +19,7 @@ from ..helper.ext_utils.links_utils import (
     is_rclone_path,
     is_telegram_link,
     is_gdrive_id,
+    is_tldv_link,
 )
 from ..helper.listeners.task_listener import TaskListener
 from ..helper.mirror_leech_utils.download_utils.aria2_download import (
@@ -38,6 +37,9 @@ from ..helper.mirror_leech_utils.download_utils.torbox_resolver import (
 )
 from ..helper.mirror_leech_utils.download_utils.direct_downloader import (
     add_direct_download,
+)
+from ..helper.mirror_leech_utils.download_utils.tldv_downloader import (
+    add_tldv_download,
 )
 from ..helper.mirror_leech_utils.download_utils.direct_link_generator import (
     direct_link_generator,
@@ -89,7 +91,14 @@ class Mirror(TaskListener):
         self.is_nzb = is_nzb
 
     async def new_event(self):
-        text = self.message.text.split("\n")
+        if self.message.rich_message:
+            text = text = (
+                self.message.rich_message.blocks[0].text[0].text
+                + self.message.rich_message.blocks[0].text[1]
+            )
+        else:
+            text = self.message.text
+        text = text.split("\n")
         input_list = text[0].split(" ")
 
         args = {
@@ -377,7 +386,7 @@ class Mirror(TaskListener):
                         torrent_bytes = await fh.read()
                     resolved = await alldebrid_resolve_torrent(
                         torrent_bytes,
-                        ospath_basename(self.link),
+                        ospath.basename(self.link),
                         is_cancelled=lambda: self.is_cancelled,
                     )
             except DirectDownloadLinkException as e:
@@ -399,7 +408,7 @@ class Mirror(TaskListener):
                 self.is_qbit = False
 
         if (
-            self.is_torbox
+            self.link
             and isinstance(self.link, str)
             and not self.is_jd
             and not self.is_nzb
@@ -411,38 +420,27 @@ class Mirror(TaskListener):
             and file_ is None
             and not is_gdrive_id(self.link)
         ):
-            try:
-                resolved = await torbox_resolve(
-                    self.link,
-                    is_cancelled=lambda: self.is_cancelled,
-                )
-                self._torbox_web_id = resolved.get("torbox_web_id", 0)
-                self.link = resolved
-            except DirectDownloadLinkException as e:
-                msg = str(e)
-                LOGGER.info(msg)
-                if msg.startswith("ERROR:"):
-                    await send_message(self.message, msg)
-                await self.remove_from_same_dir()
-                return
-            except Exception as e:
-                await send_message(self.message, e)
-                await self.remove_from_same_dir()
-                return
+            if self.is_torbox:
+                try:
+                    resolved = await torbox_resolve(
+                        self.link,
+                        is_cancelled=lambda: self.is_cancelled,
+                    )
+                    self._torbox_web_id = resolved.get("torbox_web_id", 0)
+                    self.link = resolved
+                except DirectDownloadLinkException as e:
+                    msg = str(e)
+                    LOGGER.info(msg)
+                    if msg.startswith("ERROR:"):
+                        await send_message(self.message, msg)
+                    await self.remove_from_same_dir()
+                    return
+                except Exception as e:
+                    await send_message(self.message, e)
+                    await self.remove_from_same_dir()
+                    return
 
-        if (
-            isinstance(self.link, str)
-            and not self.is_jd
-            and not self.is_nzb
-            and not self.is_qbit
-            and not is_magnet(self.link)
-            and not is_rclone_path(self.link)
-            and not is_gdrive_link(self.link)
-            and not self.link.endswith(".torrent")
-            and file_ is None
-            and not is_gdrive_id(self.link)
-        ):
-            if self.is_alldebrid and isinstance(self.link, str) and self.link:
+            if self.is_alldebrid:
                 try:
                     resolved = await alldebrid_resolve(self.link)
                     if isinstance(resolved, str):
@@ -504,6 +502,8 @@ class Mirror(TaskListener):
             await add_rclone_download(self, f"{path}/")
         elif is_gdrive_link(self.link) or is_gdrive_id(self.link):
             await add_gd_download(self, path)
+        elif is_tldv_link(self.link):
+            await add_tldv_download(self, path, headers)
         else:
             ussr = args["-au"]
             pssw = args["-ap"]

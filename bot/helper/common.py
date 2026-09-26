@@ -5,11 +5,13 @@ from os import walk, path as ospath
 from secrets import token_urlsafe
 from aioshutil import move, rmtree
 from pyrogram.enums import ChatAction
+from pyrogram.types import InputRichMessage
 from re import sub, I, findall
 from shlex import split
 from collections import Counter
 from copy import deepcopy
 from natsort import natsorted
+
 
 from .. import (
     user_data,
@@ -57,6 +59,7 @@ from .ext_utils.media_utils import (
 )
 from .telegram_helper.message_utils import (
     send_message,
+    send_rich_message,
     send_status_message,
     get_tg_link_message,
     temp_download,
@@ -127,7 +130,6 @@ class TaskConfig:
         self.is_file = False
         self.bot_trans = False
         self.user_trans = False
-        self.files_links = False
         self.is_rss = getattr(self.message, "_rss_trigger", False)
         self.progress = True
         self.ffmpeg_cmds = None
@@ -144,7 +146,7 @@ class TaskConfig:
         ]
 
     def get_token_path(self, dest):
-        if dest.startswith("mtp:"):
+        if dest.startswith("mt:"):
             return f"tokens/{self.user_id}.pickle"
         elif (
             dest.startswith("sa:")
@@ -157,7 +159,7 @@ class TaskConfig:
 
     def get_config_path(self, dest):
         return (
-            f"rclone/{self.user_id}.conf" if dest.startswith("mrcc:") else "rclone.conf"
+            f"rclone/{self.user_id}.conf" if dest.startswith("mt:") else "rclone.conf"
         )
 
     async def is_token_exists(self, path, status):
@@ -207,16 +209,16 @@ class TaskConfig:
         if self.link not in ["rcl", "gdl"]:
             if not self.is_jd:
                 if is_rclone_path(self.link):
-                    if not self.link.startswith("mrcc:") and self.user_dict.get(
+                    if not self.link.startswith("mt:") and self.user_dict.get(
                         "USER_TOKENS", False
                     ):
-                        self.link = f"mrcc:{self.link}"
+                        self.link = f"mt:{self.link}"
                     await self.is_token_exists(self.link, "dl")
                 elif is_gdrive_link(self.link):
                     if not self.link.startswith(
-                        ("mtp:", "tp:", "sa:")
+                        ("mt:", "tp:", "sa:")
                     ) and self.user_dict.get("USER_TOKENS", False):
-                        self.link = f"mtp:{self.link}"
+                        self.link = f"mt:{self.link}"
                     await self.is_token_exists(self.link, "dl")
         elif self.link == "rcl":
             if not self.is_ytdlp and not self.is_jd and not self.is_gallerydl:
@@ -229,11 +231,11 @@ class TaskConfig:
                 if not is_gdrive_id(self.link):
                     raise ValueError(self.link)
 
-        self.user_transmission = TgClient.IS_PREMIUM_USER and (
+        self.user_transmission = (
             self.user_dict.get("USER_TRANSMISSION")
             or Config.USER_TRANSMISSION
             and "USER_TRANSMISSION" not in self.user_dict
-        )
+        ) and TgClient.user is not None
 
         if self.user_dict.get("UPLOAD_PATHS", False):
             if self.up_dest in self.user_dict["UPLOAD_PATHS"]:
@@ -277,14 +279,33 @@ class TaskConfig:
         default_upload = (
             self.user_dict.get("DEFAULT_UPLOAD", "") or Config.DEFAULT_UPLOAD
         )
-        if default_upload == "bh" or self.up_dest == "bh":
+        if (
+            default_upload == "bh"
+            or self.up_dest == "bh"
+            or self.up_dest.startswith(("bh:", "mt:bh:"))
+        ):
+            if not self.up_dest and default_upload == "bh":
+                self.up_dest = (
+                    self.user_dict.get("BUZZHEAVIER_FOLDER_ID")
+                    or Config.BUZZHEAVIER_FOLDER_ID
+                )
+            if self.user_dict.get("USER_TOKENS", False) and (
+                self.up_dest and not self.up_dest.startswith("mt:")
+            ):
+                self.up_dest = f"mt:{self.up_dest}"
+            if self.up_dest.startswith("mt:") and not self.user_dict.get(
+                "BUZZHEAVIER_ACCOUNT_ID"
+            ):
+                raise ValueError(
+                    "BUZZHEAVIER_ACCOUNT_ID is required to be filled in user settings to upload to your own account!"
+                )
+            elif not Config.BUZZHEAVIER_ACCOUNT_ID:
+                raise ValueError(
+                    "BUZZHEAVIER_ACCOUNT_ID is required to be filled in config to upload to Buzzheavier!"
+                )
             self.is_buzzheavier = True
         elif default_upload == "gf" or self.up_dest == "gf":
             self.is_gofile = True
-
-        self.files_links = self.user_dict.get("FILES_LINKS", False) or (
-            Config.FILES_LINKS if "FILES_LINKS" not in self.user_dict else False
-        )
 
         if not self.is_leech and not self.is_buzzheavier and not self.is_gofile:
             self.stop_duplicate = (
@@ -301,14 +322,14 @@ class TaskConfig:
             if self.up_dest not in ["rcl", "gdl"]:
                 if is_gdrive_id(self.up_dest):
                     if not self.up_dest.startswith(
-                        ("mtp:", "tp:", "sa:")
+                        ("mt:", "tp:", "sa:")
                     ) and self.user_dict.get("USER_TOKENS", False):
-                        self.up_dest = f"mtp:{self.up_dest}"
+                        self.up_dest = f"mt:{self.up_dest}"
                 elif is_rclone_path(self.up_dest):
-                    if not self.up_dest.startswith("mrcc:") and self.user_dict.get(
+                    if not self.up_dest.startswith("mt:") and self.user_dict.get(
                         "USER_TOKENS", False
                     ):
-                        self.up_dest = f"mrcc:{self.up_dest}"
+                        self.up_dest = f"mt:{self.up_dest}"
                     self.up_dest = self.up_dest.strip("/")
                 else:
                     raise ValueError("Wrong Upload Destination!")
@@ -369,21 +390,23 @@ class TaskConfig:
             if self.bot_trans:
                 self.user_transmission = False
                 self.hybrid_leech = False
-            if self.user_trans:
-                self.user_transmission = TgClient.IS_PREMIUM_USER
+            if self.user_trans and TgClient.user is not None:
+                self.user_transmission = True
             if self.up_dest:
                 if not isinstance(self.up_dest, int):
                     if self.up_dest.startswith("b:"):
                         self.up_dest = self.up_dest.replace("b:", "", 1)
                         self.user_transmission = False
                         self.hybrid_leech = False
-                    elif self.up_dest.startswith("u:"):
+                    elif self.up_dest.startswith("u:") and TgClient.user is not None:
                         self.up_dest = self.up_dest.replace("u:", "", 1)
-                        self.user_transmission = TgClient.IS_PREMIUM_USER
-                    elif self.up_dest.startswith("h:"):
+                        self.user_transmission = True
+                    elif self.up_dest.startswith("h:") and TgClient.user is not None:
                         self.up_dest = self.up_dest.replace("h:", "", 1)
-                        self.user_transmission = TgClient.IS_PREMIUM_USER
-                        self.hybrid_leech = self.user_transmission
+                        self.user_transmission = True
+                        self.hybrid_leech = (
+                            self.user_transmission and TgClient.IS_PREMIUM_USER
+                        )
                     if "|" in self.up_dest:
                         self.up_dest, self.chat_thread_id = list(
                             map(
@@ -494,7 +517,9 @@ class TaskConfig:
                 and "EQUAL_SPLITS" not in self.user_dict
             )
             self.max_split_size = (
-                TgClient.MAX_SPLIT_SIZE if self.user_transmission else 2097152000
+                TgClient.MAX_SPLIT_SIZE
+                if self.user_transmission and TgClient.IS_PREMIUM_USER
+                else 2097152000
             )
             self.split_size = min(self.split_size, self.max_split_size)
 
@@ -571,10 +596,10 @@ class TaskConfig:
         await sleep(7)
         if not self.multi_tag and self.multi > 1:
             self.multi_tag = token_urlsafe(3)
-            multi_tags.add(self.multi_tag)
+            multi_tags[self.multi_tag] = self.user_id
         elif self.multi <= 1:
             if self.multi_tag in multi_tags:
-                multi_tags.discard(self.multi_tag)
+                del multi_tags[self.multi_tag]
             return
         if self.multi_tag and self.multi_tag not in multi_tags:
             await send_message(
@@ -590,7 +615,7 @@ class TaskConfig:
             msg.append(f"{self.bulk[0]} -i {self.multi - 1} {self.options}")
             msgts = " ".join(msg)
             if self.multi > 2:
-                msgts += f"\nCancel Multi: <code>/{BotCommands.CancelTaskCommand[1]} {self.multi_tag}</code>"
+                msgts += f"<br><tg-button type='callback_data' data='cancel multi {self.multi_tag}' style='danger'>Cancel Multi</tg-button>"
             nextmsg = await send_message(self.message, msgts)
         else:
             msg = [s.strip() for s in input_list]
@@ -609,8 +634,8 @@ class TaskConfig:
                 return
             msgts = " ".join(msg)
             if self.multi > 2:
-                msgts += f"\nCancel Multi: <code>/{BotCommands.CancelTaskCommand[1]} {self.multi_tag}</code>"
-            nextmsg = await send_message(nextmsg, msgts)
+                msgts += f"<br><tg-button type='callback_data' data='cancel multi {self.multi_tag}' style='danger'>Cancel Multi</tg-button>"
+            nextmsg = await send_rich_message(nextmsg, InputRichMessage(html=msgts))
         if self.message.from_user:
             nextmsg.from_user = self.user
         else:
@@ -646,9 +671,9 @@ class TaskConfig:
             msg = " ".join(b_msg)
             if len(self.bulk) > 2:
                 self.multi_tag = token_urlsafe(3)
-                multi_tags.add(self.multi_tag)
-                msg += f"\nCancel Multi: <code>/{BotCommands.CancelTaskCommand[1]} {self.multi_tag}</code>"
-            nextmsg = await send_message(self.message, msg)
+                multi_tags[self.multi_tag] = self.user_id
+                msg += f"<br><tg-button type='callback_data' data='cancel multi {self.multi_tag}' style='danger'>Cancel Multi</tg-button>"
+            nextmsg = await send_rich_message(self.message, InputRichMessage(html=msg))
             if self.message.from_user:
                 nextmsg.from_user = self.user
             else:
