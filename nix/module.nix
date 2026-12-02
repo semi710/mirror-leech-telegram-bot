@@ -41,7 +41,7 @@
 
         package = lib.mkOption {
           type = lib.types.package;
-          default = self.packages.${pkgs.system}.mltb;
+          default = self.packages.${pkgs.stdenv.hostPlatform.system}.mltb;
           description = "The mltb package (python env + bot source + wrapper).";
         };
 
